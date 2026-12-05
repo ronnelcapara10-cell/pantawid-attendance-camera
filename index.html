@@ -1,6 +1,8 @@
 <!DOCTYPE html>
-<html lang="en"><head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pantawid Attendance Camera</title>
 <style>
 *{box-sizing:border-box}body{margin:0;padding:18px;background:#f3f6fa;color:#253247;font-family:Arial,sans-serif}
@@ -9,54 +11,117 @@ h1{font-size:21px;margin:0 0 8px;color:#17365d}p{font-size:14px;line-height:1.5;
 .view{background:#111;border-radius:10px;overflow:hidden;min-height:220px;display:flex;align-items:center;justify-content:center}
 video{width:100%;display:block;max-height:65vh;object-fit:contain}
 button{width:100%;padding:14px;margin-top:12px;border:0;border-radius:8px;font-size:16px;font-weight:bold;cursor:pointer}
-button:disabled{opacity:.5}.primary{background:#17365d;color:#fff}.secondary{background:#e8eef5;color:#17365d}
+button:disabled{opacity:.5;cursor:not-allowed}.primary{background:#17365d;color:#fff}.secondary{background:#e8eef5;color:#17365d}
 #status{padding:11px;border-radius:8px;background:#eef3f8;font-size:13px;line-height:1.45;white-space:pre-wrap}canvas{display:none}
-</style></head><body><main><section class="card">
+</style>
+</head>
+<body>
+<main><section class="card">
 <h1>PANTAWID EASTERN SAMAR</h1><p>Attendance Photo Capture</p>
 <div class="view"><video id="video" autoplay playsinline muted></video></div>
 <p id="status">Tap Start Camera. Your browser will ask permission to use the camera.</p>
-<button class="primary" id="startBtn">Start Camera / Allow Permission</button>
-<button class="primary" id="captureBtn" disabled>Capture Attendance Photo</button>
-<button class="secondary" id="cancelBtn">Cancel and Return</button><canvas id="canvas"></canvas>
+<button class="primary" id="startBtn" type="button">Start Camera / Allow Permission</button>
+<button class="secondary" id="switchBtn" type="button" disabled>Switch to Front Camera</button>
+<button class="primary" id="captureBtn" type="button" disabled>Capture Attendance Photo</button>
+<button class="secondary" id="cancelBtn" type="button">Cancel and Return</button>
+<canvas id="canvas"></canvas>
 </section></main>
 <script>
 "use strict";
 const nonce=new URLSearchParams(location.search).get("nonce")||"";
 const video=document.getElementById("video"),statusEl=document.getElementById("status");
-const startBtn=document.getElementById("startBtn"),captureBtn=document.getElementById("captureBtn");
-let stream=null;
-function stopStream(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}}
-async function startCamera(){
- startBtn.disabled=true;statusEl.textContent="Requesting camera permission...";
- try{
-  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("Camera requires HTTPS and a supported browser.");
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1600},height:{ideal:1200}},audio:false});
-  video.srcObject=stream;await video.play();captureBtn.disabled=false;
-  statusEl.textContent="Camera ready. Position yourself, then tap Capture Attendance Photo.";
-  startBtn.textContent="Camera Ready";
- }catch(err){
-  statusEl.textContent="CAMERA ERROR: "+(err.name||"Error")+" — "+(err.message||"Permission denied")+
-   "\\n\\nCheck camera permission for this GitHub Pages website and try again.";
-  startBtn.disabled=false;
- }
+const startBtn=document.getElementById("startBtn"),switchBtn=document.getElementById("switchBtn");
+const captureBtn=document.getElementById("captureBtn"),canvas=document.getElementById("canvas");
+let stream=null,currentFacingMode="environment",cameraBusy=false;
+
+function stopStream(){
+  if(stream){stream.getTracks().forEach(track=>track.stop());stream=null;}
+  video.srcObject=null;
 }
-startBtn.addEventListener("click",startCamera);
+function setCameraButtons(ready){
+  captureBtn.disabled=!ready;switchBtn.disabled=!ready;startBtn.disabled=cameraBusy;
+}
+async function findCameraDevice(facingMode){
+  const devices=await navigator.mediaDevices.enumerateDevices();
+  const cameras=devices.filter(d=>d.kind==="videoinput");
+  const isFront=facingMode==="user";
+  const matches=cameras.filter(d=>{
+    const label=(d.label||"").toLowerCase();
+    return isFront ? /front|user|facetime/.test(label) : /back|rear|environment|world/.test(label);
+  });
+  return matches.length ? matches[0].deviceId : null;
+}
+async function requestCamera(facingMode){
+  const deviceId=await findCameraDevice(facingMode).catch(()=>null);
+  if(deviceId){
+    try{
+      return await navigator.mediaDevices.getUserMedia({video:{
+        deviceId:{exact:deviceId},width:{ideal:1600},height:{ideal:1200}
+      },audio:false});
+    }catch(e){}
+  }
+  try{
+    return await navigator.mediaDevices.getUserMedia({video:{
+      facingMode:{exact:facingMode},width:{ideal:1600},height:{ideal:1200}
+    },audio:false});
+  }catch(e){
+    return await navigator.mediaDevices.getUserMedia({video:{
+      facingMode:{ideal:facingMode},width:{ideal:1600},height:{ideal:1200}
+    },audio:false});
+  }
+}
+async function startCamera(facingMode=currentFacingMode){
+  if(cameraBusy)return;
+  cameraBusy=true;setCameraButtons(false);
+  statusEl.textContent=facingMode==="user"?"Switching to front camera...":"Requesting camera permission...";
+  stopStream();
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)
+      throw new Error("Camera requires HTTPS and a supported browser.");
+    stream=await requestCamera(facingMode);
+    currentFacingMode=facingMode;
+    video.srcObject=stream;await video.play();
+    const track=stream.getVideoTracks()[0];
+    const actual=track&&track.getSettings?track.getSettings().facingMode:"";
+    startBtn.textContent="Restart Camera";
+    switchBtn.textContent=currentFacingMode==="environment"?"Switch to Front Camera":"Switch to Rear Camera";
+    setCameraButtons(true);
+    statusEl.textContent="Camera ready ("+(actual||currentFacingMode)+"). Position yourself, then tap Capture Attendance Photo.";
+  }catch(err){
+    stopStream();setCameraButtons(false);startBtn.textContent="Start Camera / Allow Permission";
+    statusEl.textContent="CAMERA ERROR: "+(err.name||"Error")+" — "+(err.message||"Permission denied")+
+      "\n\nCheck camera permission for this GitHub Pages website. If another app is using the camera, close it and try again.";
+  }finally{
+    cameraBusy=false;startBtn.disabled=false;
+  }
+}
+async function switchCamera(){
+  await startCamera(currentFacingMode==="environment"?"user":"environment");
+}
+startBtn.addEventListener("click",()=>startCamera(currentFacingMode));
+switchBtn.addEventListener("click",switchCamera);
 captureBtn.addEventListener("click",()=>{
- if(!stream||!video.videoWidth){statusEl.textContent="Camera is not ready.";return;}
- captureBtn.disabled=true;const canvas=document.getElementById("canvas");
- const scale=Math.min(1,1600/video.videoWidth);
- canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);
- canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);
- const photoData=canvas.toDataURL("image/jpeg",.78);stopStream();
- statusEl.textContent="Photo captured. Returning it to the attendance portal...";
- if(window.opener&&!window.opener.closed){
-  window.opener.postMessage({type:"ATTENDANCE_CAMERA_CAPTURED",nonce,photoData},"*");
-  setTimeout(()=>window.close(),500);
- }else{statusEl.textContent="Attendance portal window not found. Close this page and reopen the camera from the portal.";}
+  if(!stream||!video.videoWidth){statusEl.textContent="Camera is not ready.";return;}
+  captureBtn.disabled=true;switchBtn.disabled=true;
+  const scale=Math.min(1,1600/video.videoWidth);
+  canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);
+  canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);
+  const photoData=canvas.toDataURL("image/jpeg",.78);stopStream();
+  statusEl.textContent="Photo captured. Returning it to the attendance portal...";
+  if(window.opener&&!window.opener.closed){
+    window.opener.postMessage({type:"ATTENDANCE_CAMERA_CAPTURED",nonce,photoData},"*");
+    setTimeout(()=>window.close(),500);
+  }else{
+    statusEl.textContent="Attendance portal window not found. Close this page and reopen the camera from the portal.";
+  }
 });
 document.getElementById("cancelBtn").addEventListener("click",()=>{
- stopStream();if(window.opener&&!window.opener.closed)window.opener.postMessage({type:"ATTENDANCE_CAMERA_CANCELLED",nonce},"*");
- window.close();
+  stopStream();
+  if(window.opener&&!window.opener.closed)
+    window.opener.postMessage({type:"ATTENDANCE_CAMERA_CANCELLED",nonce},"*");
+  window.close();
 });
 window.addEventListener("beforeunload",stopStream);
-</script></body></html>
+</script>
+</body>
+</html>
