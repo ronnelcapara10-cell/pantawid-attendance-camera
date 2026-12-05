@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pantawid Attendance Camera</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:18px;background:#f3f6fa;color:#253247;font-family:Arial,sans-serif}
+main{max-width:620px;margin:0 auto}.card{background:#fff;border:1px solid #dce3ec;border-radius:14px;padding:18px}
+h1{font-size:21px;margin:0 0 8px;color:#17365d}p{font-size:14px;line-height:1.5;color:#718096}
+.view{background:#111;border-radius:10px;overflow:hidden;min-height:220px;display:flex;align-items:center;justify-content:center}
+video{width:100%;display:block;max-height:65vh;object-fit:contain}
+button{width:100%;padding:14px;margin-top:12px;border:0;border-radius:8px;font-size:16px;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.5}.primary{background:#17365d;color:#fff}.secondary{background:#e8eef5;color:#17365d}
+#status{padding:11px;border-radius:8px;background:#eef3f8;font-size:13px;line-height:1.45;white-space:pre-wrap}canvas{display:none}
+</style></head><body><main><section class="card">
+<h1>PANTAWID EASTERN SAMAR</h1><p>Attendance Photo Capture</p>
+<div class="view"><video id="video" autoplay playsinline muted></video></div>
+<p id="status">Tap Start Camera. Your browser will ask permission to use the camera.</p>
+<button class="primary" id="startBtn">Start Camera / Allow Permission</button>
+<button class="primary" id="captureBtn" disabled>Capture Attendance Photo</button>
+<button class="secondary" id="cancelBtn">Cancel and Return</button><canvas id="canvas"></canvas>
+</section></main>
+<script>
+"use strict";
+const nonce=new URLSearchParams(location.search).get("nonce")||"";
+const video=document.getElementById("video"),statusEl=document.getElementById("status");
+const startBtn=document.getElementById("startBtn"),captureBtn=document.getElementById("captureBtn");
+let stream=null;
+function stopStream(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}}
+async function startCamera(){
+ startBtn.disabled=true;statusEl.textContent="Requesting camera permission...";
+ try{
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error("Camera requires HTTPS and a supported browser.");
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1600},height:{ideal:1200}},audio:false});
+  video.srcObject=stream;await video.play();captureBtn.disabled=false;
+  statusEl.textContent="Camera ready. Position yourself, then tap Capture Attendance Photo.";
+  startBtn.textContent="Camera Ready";
+ }catch(err){
+  statusEl.textContent="CAMERA ERROR: "+(err.name||"Error")+" — "+(err.message||"Permission denied")+
+   "\\n\\nCheck camera permission for this GitHub Pages website and try again.";
+  startBtn.disabled=false;
+ }
+}
+startBtn.addEventListener("click",startCamera);
+captureBtn.addEventListener("click",()=>{
+ if(!stream||!video.videoWidth){statusEl.textContent="Camera is not ready.";return;}
+ captureBtn.disabled=true;const canvas=document.getElementById("canvas");
+ const scale=Math.min(1,1600/video.videoWidth);
+ canvas.width=Math.round(video.videoWidth*scale);canvas.height=Math.round(video.videoHeight*scale);
+ canvas.getContext("2d").drawImage(video,0,0,canvas.width,canvas.height);
+ const photoData=canvas.toDataURL("image/jpeg",.78);stopStream();
+ statusEl.textContent="Photo captured. Returning it to the attendance portal...";
+ if(window.opener&&!window.opener.closed){
+  window.opener.postMessage({type:"ATTENDANCE_CAMERA_CAPTURED",nonce,photoData},"*");
+  setTimeout(()=>window.close(),500);
+ }else{statusEl.textContent="Attendance portal window not found. Close this page and reopen the camera from the portal.";}
+});
+document.getElementById("cancelBtn").addEventListener("click",()=>{
+ stopStream();if(window.opener&&!window.opener.closed)window.opener.postMessage({type:"ATTENDANCE_CAMERA_CANCELLED",nonce},"*");
+ window.close();
+});
+window.addEventListener("beforeunload",stopStream);
+</script></body></html>
